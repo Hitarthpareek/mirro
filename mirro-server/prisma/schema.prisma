@@ -1,0 +1,371 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// =============================================================================
+// Mirro data model: users and boards only (no workspaces).
+//
+// Access rules (enforced on the server, never trusted from the client):
+//   * Board.ownerId            -> OWNER of that board
+//   * BoardMember (user,board) -> EDITOR | COMMENTER | VIEWER
+//   * No row, not the owner    -> no access
+//
+// Canvas content lives in Yjs. Postgres only stores the Yjs update log and
+// snapshots as bytes. There is NO per-object table: GET /objects reads from
+// the live Yjs document.
+// =============================================================================
+
+// ---------- Enums ----------
+
+enum MemberRole {
+  EDITOR
+  COMMENTER
+  VIEWER
+}
+
+enum WorkspaceRole {
+  OWNER
+  EDITOR
+  VIEWER
+}
+
+enum SnapshotKind {
+  COMPACTION // written when old updates are merged; can be pruned
+  VERSION    // shown in version history; never pruned automatically
+  RESTORE    // written just before a restore, so a restore can be undone
+}
+
+enum AiJobType {
+  CLUSTER_STICKIES
+  GENERATE_DIAGRAM
+  SUMMARIZE
+  CRITIQUE
+}
+
+enum AiJobStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum NotificationType {
+  MENTION
+  COMMENT_REPLY
+  BOARD_SHARED
+  AI_JOB_COMPLETED
+  AI_JOB_FAILED
+}
+
+// ---------- Users and auth ----------
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String   @db.VarChar(120)
+  email        String   @unique // store lowercased
+  passwordHash String
+  avatarUrl    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sessions      Session[]
+  ownedBoards   Board[]        @relation("BoardOwner")
+  memberships   BoardMember[]  @relation("MemberUser")
+  grantedAccess BoardMember[]  @relation("MemberGrantedBy")
+  shareLinks    ShareLink[]
+  comments      Comment[]
+  mentions      CommentMention[]
+  notifications Notification[] @relation("NotificationRecipient")
+  actedOn       Notification[] @relation("NotificationActor")
+  aiJobs        AiJob[]
+  updates       BoardUpdate[]
+  snapshots     BoardSnapshot[]
+  createdWorkspaces Workspace[]       @relation("WorkspaceCreator")
+  workspaceAccess   WorkspaceAccess[] @relation("WorkspaceMemberUser")
+  grantedWorkspaceAccess WorkspaceAccess[] @relation("WorkspaceMemberGranter")
+  addedWorkspaceBoards   WorkspaceBoard[]  @relation("WorkspaceBoardAdder")
+
+  @@map("users")
+}
+
+// Opaque bearer token. Only the SHA-256 hash is stored, never the raw token.
+model Session {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  tokenHash  String    @unique @db.Char(64)
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  lastUsedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+// ---------- Boards and access ----------
+
+model Board {
+  id          String    @id @default(uuid()) @db.Uuid
+  ownerId     String    @db.Uuid
+  title       String    @db.VarChar(180)
+  description String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  owner     User            @relation("BoardOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  members   BoardMember[]
+  shareLinks ShareLink[]
+  updates   BoardUpdate[]
+  snapshots BoardSnapshot[]
+  comments  Comment[]
+  aiJobs    AiJob[]
+  notifications Notification[]
+  workspaceLinks WorkspaceBoard[]
+
+  @@index([ownerId])
+  @@map("boards")
+}
+
+// Direct access granted by the owner (by email) or by redeeming a share link.
+// The owner is never stored here; ownership is Board.ownerId.
+model BoardMember {
+  id        String     @id @default(uuid()) @db.Uuid
+  boardId   String     @db.Uuid
+  userId    String     @db.Uuid
+  role      MemberRole
+  grantedBy String?    @db.Uuid
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  board   Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  user    User  @relation("MemberUser", fields: [userId], references: [id], onDelete: Cascade)
+  granter User? @relation("MemberGrantedBy", fields: [grantedBy], references: [id], onDelete: SetNull)
+
+  @@unique([boardId, userId])
+  @@index([userId])
+  @@map("board_members")
+}
+
+// Anyone who is logged in and opens the link gets a BoardMember row with `role`.
+// Only the SHA-256 hash of the random token is stored.
+model ShareLink {
+  id        String     @id @default(uuid()) @db.Uuid
+  boardId   String     @db.Uuid
+  tokenHash String     @unique @db.Char(64)
+  role      MemberRole
+  createdBy String     @db.Uuid
+  expiresAt DateTime?
+  maxUses   Int?
+  usesCount Int        @default(0)
+  revokedAt DateTime?
+  createdAt DateTime   @default(now())
+
+  board   Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  creator User  @relation(fields: [createdBy], references: [id], onDelete: Restrict)
+
+  @@index([boardId])
+  @@map("share_links")
+}
+
+// ---------- Workspaces ----------
+
+model Workspace {
+  id          String    @id @default(uuid()) @db.Uuid
+  name        String    @db.VarChar(120)
+  description String?
+  createdBy   String    @db.Uuid
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  creator User              @relation("WorkspaceCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  access  WorkspaceAccess[]
+  boards  WorkspaceBoard[]
+
+  @@index([createdBy])
+  @@map("workspaces")
+}
+
+// Maps which user has access to which workspace (creator gets OWNER on creation).
+// Workspace access grants default VIEWER access to boards inside the workspace
+// unless the user already has a direct board permission (owner or board_members).
+model WorkspaceAccess {
+  id          String        @id @default(uuid()) @db.Uuid
+  workspaceId String        @db.Uuid
+  userId      String        @db.Uuid
+  role        WorkspaceRole @default(VIEWER)
+  grantedBy   String?       @db.Uuid
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation("WorkspaceMemberUser", fields: [userId], references: [id], onDelete: Cascade)
+  granter   User?     @relation("WorkspaceMemberGranter", fields: [grantedBy], references: [id], onDelete: SetNull)
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+  @@map("workspace_access")
+}
+
+// Maps which workspace has which board added (removing a link never deletes the board).
+model WorkspaceBoard {
+  id          String   @id @default(uuid()) @db.Uuid
+  workspaceId String   @db.Uuid
+  boardId     String   @db.Uuid
+  addedBy     String?  @db.Uuid
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  board     Board     @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  adder     User?     @relation("WorkspaceBoardAdder", fields: [addedBy], references: [id], onDelete: SetNull)
+
+  @@unique([workspaceId, boardId])
+  @@index([boardId])
+  @@map("workspace_boards")
+}
+
+// ---------- Yjs storage (the board content) ----------
+
+// One row per incremental Yjs update, appended in order.
+model BoardUpdate {
+  id         BigInt   @id @default(autoincrement())
+  boardId    String   @db.Uuid
+  userId     String?  @db.Uuid
+  data       Bytes
+  origin     String   @default("client") @db.VarChar(40) // client | rest | ai | restore
+  createdAt  DateTime @default(now())
+
+  board Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  user  User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([boardId, id])
+  @@map("board_updates")
+}
+
+// Full encoded Yjs state. lastUpdateId = highest BoardUpdate.id included.
+// Load a board = latest snapshot + all updates with id > lastUpdateId.
+// VERSION snapshots are the version history list.
+model BoardSnapshot {
+  id           String       @id @default(uuid()) @db.Uuid
+  boardId      String       @db.Uuid
+  data         Bytes
+  lastUpdateId BigInt       @default(0)
+  kind         SnapshotKind
+  name         String?      @db.VarChar(120)
+  createdBy    String?      @db.Uuid
+  createdAt    DateTime     @default(now())
+
+  board   Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  creator User? @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([boardId, createdAt(sort: Desc)])
+  @@index([boardId, kind, createdAt(sort: Desc)])
+  @@map("board_snapshots")
+}
+
+// ---------- Comments and notifications ----------
+
+model Comment {
+  id         String    @id @default(uuid()) @db.Uuid
+  boardId    String    @db.Uuid
+  objectId   String?   // Yjs object id; no FK because objects live in Yjs
+  parentId   String?   @db.Uuid // null = thread root, set = reply
+  authorId   String    @db.Uuid
+  content    String
+  resolvedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+
+  board    Board            @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  author   User             @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  parent   Comment?         @relation("Thread", fields: [parentId], references: [id], onDelete: Cascade)
+  replies  Comment[]        @relation("Thread")
+  mentions CommentMention[]
+  notifications Notification[]
+
+  @@index([boardId, createdAt])
+  @@index([boardId, objectId])
+  @@index([parentId])
+  @@map("comments")
+}
+
+model CommentMention {
+  id              String   @id @default(uuid()) @db.Uuid
+  commentId       String   @db.Uuid
+  mentionedUserId String   @db.Uuid
+  createdAt       DateTime @default(now())
+
+  comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [mentionedUserId], references: [id], onDelete: Cascade)
+
+  @@unique([commentId, mentionedUserId])
+  @@index([mentionedUserId])
+  @@map("comment_mentions")
+}
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @db.Uuid // recipient
+  type      NotificationType
+  actorId   String?          @db.Uuid
+  boardId   String?          @db.Uuid
+  commentId String?          @db.Uuid
+  payload   Json             @default("{}")
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user    User     @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  actor   User?    @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+  board   Board?   @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  comment Comment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([userId, readAt])
+  @@map("notifications")
+}
+
+// ---------- AI jobs ----------
+
+// Progress is pushed live over Redis/SSE; only the latest value is stored here.
+// `result` holds the JSON plan from the worker, including the object ids the
+// client created when it applied the plan. `undoneAt` marks a server-side undo.
+model AiJob {
+  id            String      @id @default(uuid()) @db.Uuid
+  boardId       String      @db.Uuid
+  requestedById String      @db.Uuid
+  type          AiJobType
+  status        AiJobStatus @default(QUEUED)
+  progress      Int         @default(0)
+  input         Json        @default("{}")
+  result        Json?
+  error         String?
+  startedAt     DateTime?
+  completedAt   DateTime?
+  appliedAt     DateTime?
+  undoneAt      DateTime?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  board     Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  requester User  @relation(fields: [requestedById], references: [id], onDelete: Restrict)
+
+  @@index([boardId, createdAt(sort: Desc)])
+  @@index([status, createdAt])
+  @@index([requestedById, createdAt(sort: Desc)])
+  @@map("ai_jobs")
+}

@@ -1,0 +1,59 @@
+# Render Blueprint — single service serving Mirro frontend + REST API + SSE + Hocuspocus WS (/ws) + AI worker
+services:
+  - type: web
+    name: mirro
+    runtime: node
+    plan: starter
+    rootDir: .
+    buildCommand: npm --prefix mirro-client install && npm --prefix mirro-client run build && npm --prefix mirro-server install && npm --prefix mirro-server exec prisma generate
+    startCommand: npm --prefix mirro-server start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ENABLE_EVAL_HOOKS
+        value: "false"
+      - key: START_AI_WORKER
+        value: "true"
+      - key: SNAPSHOT_UPDATE_THRESHOLD
+        value: "100"
+      - key: CLIENT_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_RESET_SECRET
+        generateValue: true
+      - key: JWT_ACCESS_EXPIRES_IN
+        value: 15m
+      - key: JWT_RESET_EXPIRES_IN
+        value: 15m
+      - key: REFRESH_TOKEN_EXPIRES_DAYS
+        value: "30"
+      - key: BCRYPT_SALT_ROUNDS
+        value: "12"
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_SECURE
+        value: "false"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: AI_PROVIDER
+        value: gemini
+      - key: AI_MODEL
+        value: gemini-2.5-flash
+      - key: AI_API_KEY
+        sync: false

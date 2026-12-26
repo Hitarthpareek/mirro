@@ -1,0 +1,19 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+build/
+
+# Environment variables (keep example templates)
+.env
+.env.*
+!.env.example
+
+# Reference UI kit & internal notes
+HeroUI Components/
+logs.md
+optimizations.md
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
+*.log
