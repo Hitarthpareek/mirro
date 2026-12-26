@@ -263,7 +263,7 @@ No secrets are stored in git. See `mirro-server/.env.example` and `render.yaml` 
 
 ## 11. Deployment (Render Single Service)
 
-- **Build command:** `npm --prefix mirro-client install && npm --prefix mirro-client run build && npm --prefix mirro-server install && npm --prefix mirro-server exec prisma generate`
+- **Build command:** `npm --prefix mirro-client install --include=dev && npm --prefix mirro-client run build && npm --prefix mirro-server install --include=dev && cd mirro-server && npx prisma generate`
 - **Start command:** `npm --prefix mirro-server start`
 - **Health check:** `GET /health`
 - **Database schema:** Push once to production Postgres (`npx prisma db push` or run SQL generated from `prisma/schema.prisma`).

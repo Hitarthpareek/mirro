@@ -135,7 +135,7 @@ Mirro is configured to deploy as a **single Render web service** (serving the bu
 1. **Database:** Create a **Supabase** PostgreSQL project and push the schema (`npx prisma db push` with your Supabase `DATABASE_URL`, or run the generated SQL in Supabase SQL Editor).
 2. **Redis:** Configure a permanent **Upstash Redis** database (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `REDIS_URL`).
 3. **Render:** Deploy from the repo root using [`render.yaml`](./render.yaml) (or manually):
-   - **Build command:** `npm --prefix mirro-client install && npm --prefix mirro-client run build && npm --prefix mirro-server install && npm --prefix mirro-server exec prisma generate`
+   - **Build command:** `npm --prefix mirro-client install --include=dev && npm --prefix mirro-client run build && npm --prefix mirro-server install --include=dev && cd mirro-server && npx prisma generate`
    - **Start command:** `npm --prefix mirro-server start`
    - **Health check path:** `/health`
 4. Set `NODE_ENV=production`, `ENABLE_EVAL_HOOKS=false`, `CLIENT_URL=https://<your-app>.onrender.com`, strong JWT secrets, `DATABASE_URL`, Redis, SMTP, and `AI_API_KEY`.
