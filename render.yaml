@@ -5,7 +5,7 @@ services:
     runtime: node
     plan: starter
     rootDir: .
-    buildCommand: npm --prefix mirro-client install && npm --prefix mirro-client run build && npm --prefix mirro-server install && npm --prefix mirro-server exec prisma generate
+    buildCommand: npm --prefix mirro-client install --include=dev && npm --prefix mirro-client run build && npm --prefix mirro-server install --include=dev && npm --prefix mirro-server exec prisma generate
     startCommand: npm --prefix mirro-server start
     healthCheckPath: /health
     envVars:
